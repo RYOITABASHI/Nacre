@@ -13,7 +13,7 @@ import java.util.concurrent.atomic.AtomicLong
  */
 enum class ShellyReadOperation(val toolName: String, val label: String) {
     DEVICE_STATUS("device_status", "Shelly / 端末の状態"),
-    GIT_STATUS("git_status", "Shelly の Git 状態"),
+    LIST_REPOS("list_repos", "Shelly の repo 一覧"),
 }
 
 sealed interface ShellyQueryResult {
