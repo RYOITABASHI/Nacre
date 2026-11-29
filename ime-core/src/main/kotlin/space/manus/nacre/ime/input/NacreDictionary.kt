@@ -770,7 +770,26 @@ class NacreDictionary internal constructor(
                 if (best.size > COMPLETION_LIMIT) best.poll()
             }
         }
-        return best.sortedBy { it.cost }
+        val ranked = best.sortedBy { it.cost }
+        // Do not let an extension of a kanji-ending completed surface outrank
+        // the shorter word solely because the extended dictionary entry is
+        // cheap (ほんと: 本当に > 本当). Requiring a kanji boundary avoids
+        // treating kana fragments such as ありがと as completed words.
+        return ranked.map { candidate ->
+            val completedPrefix = ranked
+                .filter { shorter ->
+                    shorter.reading.length < candidate.reading.length &&
+                        candidate.reading.startsWith(shorter.reading) &&
+                        candidate.surface.startsWith(shorter.surface) &&
+                        shorter.surface.last() in '\u3400'..'\u9fff'
+                }
+                .minOfOrNull { it.cost }
+            if (completedPrefix != null && candidate.cost <= completedPrefix) {
+                candidate.copy(cost = completedPrefix + 1)
+            } else {
+                candidate
+            }
+        }.sortedBy { it.cost }
     }
 
     /**
