@@ -9,7 +9,7 @@ class ShellyMcpClientTest {
     @Test
     fun phaseOneSurfaceContainsOnlyFixedReadTools() {
         assertEquals(
-            setOf("device_status", "git_status"),
+            setOf("device_status", "list_repos"),
             ShellyReadOperation.values().map { it.toolName }.toSet(),
         )
         val forbidden = setOf("run_command", "write_file", "run_agent", "get_run_result")
