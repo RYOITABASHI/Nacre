@@ -2792,10 +2792,22 @@ class NacreDictionary internal constructor(
             // with: the reading minus its last kana (かっ → か, ひき → ひ).
             val reading = kana.substring(pred.start, pred.end)
             val stem = if (reading.length > 1) reading.dropLast(1) else reading
-            val count = if (kanjiStem.isNotEmpty()) {
-                table.kanjiCount(noun, particle, kanjiStem, stem)
+            fun countFor(candidateNoun: String): Int = if (kanjiStem.isNotEmpty()) {
+                table.kanjiCount(candidateNoun, particle, kanjiStem, stem)
             } else {
-                table.readingCount(noun, particle, stem)
+                table.readingCount(candidateNoun, particle, stem)
+            }
+            var count = countFor(noun)
+            if (count == 0) {
+                // A lattice node can contain a modifier together with the head
+                // noun (安い方|を|選ぶ).  The collocation table is keyed by the
+                // head noun (方|を|選ぶ), so retry with a trailing kanji run.
+                // Requiring a preceding non-kanji keeps ordinary kanji compounds
+                // such as 携帯電話 from being shortened to an unrelated suffix.
+                val trailingKanji = noun.takeLastWhile { it in '一'..'鿿' || it == '々' }
+                if (trailingKanji.isNotEmpty() && trailingKanji.length < noun.length) {
+                    count = countFor(trailingKanji)
+                }
             }
             bonus += Collocations.bonus(count, COLLOCATION_WEIGHT)
         }

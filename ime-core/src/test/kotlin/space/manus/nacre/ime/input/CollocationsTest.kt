@@ -85,5 +85,9 @@ class CollocationsTest {
         )) {
             assertEquals(reading, expected, dict.convert(reading).first().surface)
         }
+
+        val candidates = dict.convert("やすいほうをえらびました")
+        val rank = candidates.indexOfFirst { it.surface == "安い方を選びました" }
+        assertTrue("compound head noun must remain in top 3; rank=${rank + 1}", rank in 0..2)
     }
 }
