@@ -47,6 +47,7 @@ import space.manus.nacre.config.ThemeProvider
 import space.manus.nacre.ime.feedback.HapticManager
 import space.manus.nacre.ime.feedback.SoundManager
 import space.manus.nacre.ime.keyboard.KeyLighting
+import space.manus.nacre.ime.mcp.ShellyMcpConfig
 import space.manus.nacre.ime.pointer.NacrePointerAccessibilityService
 import java.io.File
 import kotlin.math.roundToInt
@@ -227,6 +228,8 @@ fun NacreSettingsScreen() {
         // --- Shelly Bridge (terminal context → prediction) ---
         SectionHeader("Shelly連携")
         ShellyBridgeSection()
+        Spacer(modifier = Modifier.height(12.dp))
+        NacreBridgeSection()
 
         Spacer(modifier = Modifier.height(24.dp))
 
@@ -965,6 +968,85 @@ private fun ShellyBridgeSection() {
                     checkedThumbColor = NacreAccent,
                     checkedTrackColor = NacreAccent.copy(alpha = 0.3f),
                 ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun NacreBridgeSection() {
+    val context = LocalContext.current
+    val config = remember { ShellyMcpConfig(context) }
+    var endpoint by remember { mutableStateOf(config.endpoint) }
+    var token by remember { mutableStateOf("") }
+    var hasToken by remember { mutableStateOf(config.hasToken()) }
+    var message by remember { mutableStateOf<String?>(null) }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = NacreSurface),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+            Text("Nacre Bridge（読み取り専用）", color = NacreText, fontSize = 14.sp)
+            Text(
+                "コマンドパレットから明示的に起動した時だけ Shelly MCP に接続します。常時接続や自動リトライは行いません。",
+                color = NacreTextDim,
+                fontSize = 12.sp,
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            OutlinedTextField(
+                value = endpoint,
+                onValueChange = { endpoint = it },
+                label = { Text("MCP 接続先 URL") },
+                placeholder = { Text("http://127.0.0.1:PORT/mcp") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedTextField(
+                value = token,
+                onValueChange = { token = it },
+                label = { Text(if (hasToken) "Bearer token（保存済み・変更時のみ入力）" else "Bearer token") },
+                singleLine = true,
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = {
+                        try {
+                            config.endpoint = endpoint
+                            if (token.isNotBlank()) {
+                                config.saveToken(token)
+                                token = ""
+                                hasToken = true
+                            }
+                            message = if (config.endpoint.isBlank() || !hasToken) {
+                                "接続先とトークンの両方が必要です"
+                            } else {
+                                "端末内に保存しました"
+                            }
+                        } catch (_: Exception) {
+                            message = "安全な保存領域を利用できませんでした"
+                        }
+                    },
+                ) { Text("保存") }
+                if (hasToken) {
+                    TextButton(onClick = {
+                        config.clearToken()
+                        hasToken = false
+                        token = ""
+                        message = "トークンを削除しました"
+                    }) { Text("トークンを削除") }
+                }
+            }
+            message?.let { Text(it, color = NacreTextDim, fontSize = 12.sp) }
+            Text(
+                "トークンは Android Keystore の鍵で暗号化され、画面への再表示やログ出力はしません。",
+                color = NacreTextDim,
+                fontSize = 11.sp,
             )
         }
     }
