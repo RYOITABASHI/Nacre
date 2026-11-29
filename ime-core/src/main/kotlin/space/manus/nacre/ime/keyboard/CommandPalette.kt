@@ -23,13 +23,19 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import space.manus.nacre.ai.RefinePresets
 import space.manus.nacre.ime.NacreInputMethodService
 import space.manus.nacre.ime.input.TextTransformer
 import space.manus.nacre.ime.input.VoiceAppCategory
 import space.manus.nacre.ime.input.VoiceToneResolver
 import space.manus.nacre.ime.input.WritingTools
+import space.manus.nacre.ime.mcp.ShellyMcpClient
+import space.manus.nacre.ime.mcp.ShellyMcpConfig
+import space.manus.nacre.ime.mcp.ShellyQueryResult
+import space.manus.nacre.ime.mcp.ShellyReadOperation
 
 private val PaletteBackground = Color(0xFF0F0F23)
 private val SearchFieldBg = Color(0xFF16213E)
@@ -63,9 +69,20 @@ fun CommandPalette(
 
     // Show clipboard panel inside command palette
     var showClipboard by remember { mutableStateOf(false) }
+    var shellyResult by remember { mutableStateOf<String?>(null) }
+    var shellyLoading by remember { mutableStateOf(false) }
 
     if (showClipboard) {
         ClipboardPanel(service = service, onDismiss = { showClipboard = false })
+        return
+    }
+
+    if (shellyResult != null || shellyLoading) {
+        ShellyResultPanel(
+            text = shellyResult,
+            loading = shellyLoading,
+            onBack = { if (!shellyLoading) shellyResult = null },
+        )
         return
     }
 
@@ -89,6 +106,19 @@ fun CommandPalette(
             onDismiss = onDismiss,
             onShowClipboard = { showClipboard = true },
             onOpenWriting = { writingLaunch = it },
+            onShellyQuery = { operation ->
+                shellyLoading = true
+                MainScope().launch {
+                    val result = withContext(Dispatchers.IO) {
+                        ShellyMcpClient(ShellyMcpConfig(service)).query(operation)
+                    }
+                    shellyResult = when (result) {
+                        is ShellyQueryResult.Success -> result.text
+                        is ShellyQueryResult.Failure -> "照会失敗\n${result.message}"
+                    }
+                    shellyLoading = false
+                }
+            },
         )
     }
 
@@ -208,11 +238,25 @@ private fun buildCommandList(
     onDismiss: () -> Unit,
     onShowClipboard: () -> Unit,
     onOpenWriting: (WritingLaunch) -> Unit,
+    onShellyQuery: (ShellyReadOperation) -> Unit,
 ): List<CommandItem> {
     val items = mutableListOf<CommandItem>()
 
     // AI Writing Tools (local LLM) come first when available.
     items.addAll(buildWritingItems(service, onOpenWriting))
+
+    // Nacre Bridge phase 1: this enum is the entire remote capability surface.
+    // There is no arbitrary tool-name or argument entry point.
+    ShellyReadOperation.values().forEach { operation ->
+        items.add(
+            CommandItem(
+                name = operation.label,
+                trigger = "shelly mcp status read-only",
+                type = CommandType.BuiltIn,
+                action = { onShellyQuery(operation) },
+            ),
+        )
+    }
 
     // Built-in commands
     items.add(
@@ -355,6 +399,34 @@ private fun buildCommandList(
     }
 
     return items
+}
+
+@Composable
+private fun ShellyResultPanel(text: String?, loading: Boolean, onBack: () -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp)
+            .background(PaletteBackground).padding(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Nacre Bridge", color = AccentColor, fontSize = 14.sp)
+            Text(
+                if (loading) "照会中…" else "戻る",
+                color = if (loading) ItemSubtext else ItemText,
+                fontSize = 13.sp,
+                modifier = Modifier.clickable(enabled = !loading, onClick = onBack).padding(8.dp),
+            )
+        }
+        Text(
+            text = text ?: "Shelly に接続しています…",
+            color = ItemText,
+            fontSize = 12.sp,
+            modifier = Modifier.fillMaxWidth().padding(8.dp),
+        )
+    }
 }
 
 /**
