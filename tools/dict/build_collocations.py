@@ -17,7 +17,6 @@ import sys
 
 # ---- extract ----
 import sys, re, multiprocessing as mp, collections
-import pyarrow.parquet as pq
 
 PARTICLES = {"を", "が", "に", "で", "へ", "と", "から"}
 KANA2HIRA = {chr(c): chr(c - 0x60) for c in range(0x30A1, 0x30F7)}
@@ -60,6 +59,8 @@ def work(texts):
     return c
 
 def batches(paths, size=200):
+    import pyarrow.parquet as pq
+
     for path in paths:
         pf = pq.ParquetFile(path)
         for rb in pf.iter_batches(batch_size=size, columns=["text"]):

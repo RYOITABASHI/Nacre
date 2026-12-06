@@ -225,7 +225,7 @@ under the same CC-BY-SA-4.0 license.
 
 ---
 
-## Japanese Wikipedia (collocation counts)
+## Japanese Wikipedia (collocation and bunsetsu frequencies)
 
 Source: Wikipedia contributors, Japanese Wikipedia, via the Hugging Face dataset
 `wikimedia/wikipedia` (config `20231101.ja`).
@@ -237,5 +237,9 @@ Usage in Nacre: `ime-core/src/main/assets/dict/collocations.tsv.gz` holds counts
 noun + case particle + predicate co-occurrences computed from this text (no text is
 redistributed), built by `tools/dict/build_collocations.py`, and is used to choose
 between homophones during conversion. The table is distributed under CC BY-SA 4.0.
+
+The bunsetsu frequency pipeline (`tools/dict/build_phrase_frequencies.py`) uses the
+same source to build `ime-core/src/main/assets/dict/phrase_frequencies.tsv.gz`.
+A table built from this source carries the same CC BY-SA 4.0 attribution.
 
 Tokenisation used fugashi (MIT) with unidic-lite (BSD-3-Clause); neither is shipped.
