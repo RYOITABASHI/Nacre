@@ -38,6 +38,20 @@ class ModelDownloader(private val context: Context) {
     var onProgress: ((DownloadProgress) -> Unit)? = null
 
     /**
+     * A downloaded voice-only model present in app-managed storage
+     * (issue #98). [targets] holds every physical copy (internal +
+     * app-specific external storage); deleting the entry removes all of
+     * them. Conversion models never appear here — the scan is a whitelist
+     * (see VOICE_MODEL_SPECS), not a directory listing.
+     */
+    data class SavedVoiceModel(
+        val id: String,
+        val displayName: String,
+        val targets: List<File>,
+        val sizeBytes: Long,
+    )
+
+    /**
      * Get the models directory, creating it if needed.
      */
     fun getModelsDir(): File {
@@ -689,6 +703,38 @@ class ModelDownloader(private val context: Context) {
         currentJob = null
     }
 
+    // ---- Saved voice model management (issue #98) ----
+
+    /**
+     * App-managed locations holding downloaded models: the internal
+     * models dir plus the app-specific external dir. Copies the user
+     * placed in public storage (Download folder etc.) are NOT managed
+     * from here — [findModelFile] searches far more than the app ever
+     * wrote, and deleting files outside the app's own storage from a
+     * settings screen would be surprising.
+     */
+    private fun managedModelDirs(): List<File> {
+        val dirs = mutableListOf(getModelsDir())
+        context.getExternalFilesDir(null)?.let { dirs.add(File(it, "models")) }
+        return dirs.distinctBy { it.absolutePath }
+    }
+
+    /**
+     * Voice-only models currently saved in app-managed storage, with
+     * sizes — the list behind the settings delete UI (issue #98).
+     */
+    fun getSavedVoiceModels(): List<SavedVoiceModel> = scanVoiceModels(managedModelDirs())
+
+    /**
+     * Delete one saved voice model (all of its copies). The paths are
+     * re-derived from the whitelist scan by id — a caller-supplied path
+     * is never trusted — so a conversion model (KenLM / zenz) cannot be
+     * removed through here even by mistake. Returns true when the model
+     * is gone afterwards.
+     */
+    fun deleteSavedVoiceModel(model: SavedVoiceModel): Boolean =
+        deleteVoiceModel(managedModelDirs(), model.id)
+
     fun deleteModels() {
         val dir = getModelsDir()
         dir.listFiles()?.forEach { it.delete() }
@@ -911,5 +957,91 @@ class ModelDownloader(private val context: Context) {
         const val ZENZ_URL = "https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf/resolve/main/ggml-model-Q5_K_M.gguf"
         @Volatile private var autoProvisionStarted = false
         @Volatile private var voiceProvisionStarted = false
+
+        // ---- Voice model whitelist (issue #98) ----
+        //
+        // The settings delete UI may only ever list and delete these
+        // exact entry names, and only inside app-managed model dirs.
+        // Deliberately absent:
+        // - Conversion models (KENLM_FILENAME, COMPACT_KENLM_FILENAME,
+        //   ZENZ_FILENAME): the acceptance bar for #98 is that they can
+        //   never be deleted from here, so they are not in the list.
+        // - LLM_FILENAME (retired Gemma 4): already reclaimed
+        //   automatically by deleteObsoleteLlmModels.
+        // - "*.tmp" partial downloads: not models yet; the downloader's
+        //   resume state is left alone.
+        private data class VoiceModelSpec(
+            val id: String,
+            val entryName: String,
+            val displayName: String,
+            val isDirectory: Boolean,
+        )
+
+        private val VOICE_MODEL_SPECS = listOf(
+            VoiceModelSpec("sensevoice", SENSEVOICE_DIR, "音声認識モデル（SenseVoice）", isDirectory = true),
+            VoiceModelSpec("reazonspeech", REAZONSPEECH_DIR, "音声認識モデル（ReazonSpeech）", isDirectory = true),
+            VoiceModelSpec("parakeet", PARAKEET_DIR, "音声認識モデル（Parakeet）", isDirectory = true),
+            VoiceModelSpec("vad_v6", VAD_V6_FILENAME, "音声区間検出（Silero VAD v6）", isDirectory = false),
+            VoiceModelSpec("vad", VAD_FILENAME, "音声区間検出（Silero VAD）", isDirectory = false),
+            VoiceModelSpec("llm_qwen", QWEN_LLM_FILENAME, "音声整文モデル（Qwen 2.5 1.5B）", isDirectory = false),
+            VoiceModelSpec("llm_qwen3", QWEN3_LLM_FILENAME, "音声整文モデル（Qwen3 1.7B）", isDirectory = false),
+        )
+
+        /** Total size of a file or a directory tree (0 when absent). */
+        internal fun recursiveSize(file: File): Long {
+            if (file.isFile) return file.length()
+            if (!file.isDirectory) return 0L
+            return file.listFiles()?.sumOf { recursiveSize(it) } ?: 0L
+        }
+
+        /**
+         * Whitelist scan of [modelsDirs]: one entry per voice model kind,
+         * merging copies found in several roots. Entries with no bytes
+         * on disk (empty dir, zero-length file) are not models yet and
+         * are skipped. Pure file-system work — unit-testable.
+         */
+        internal fun scanVoiceModels(modelsDirs: List<File>): List<SavedVoiceModel> {
+            val byId = LinkedHashMap<String, SavedVoiceModel>()
+            for (dir in modelsDirs) {
+                if (!dir.isDirectory) continue
+                for (spec in VOICE_MODEL_SPECS) {
+                    val target = File(dir, spec.entryName)
+                    val present = if (spec.isDirectory) target.isDirectory else target.isFile
+                    if (!present) continue
+                    val size = recursiveSize(target)
+                    if (size <= 0L) continue
+                    val prev = byId[spec.id]
+                    byId[spec.id] = if (prev == null) {
+                        SavedVoiceModel(spec.id, spec.displayName, listOf(target), size)
+                    } else {
+                        prev.copy(
+                            targets = prev.targets + target,
+                            sizeBytes = prev.sizeBytes + size,
+                        )
+                    }
+                }
+            }
+            val order = VOICE_MODEL_SPECS.mapIndexed { index, spec -> spec.id to index }.toMap()
+            return byId.values.sortedBy { order[it.id] ?: Int.MAX_VALUE }
+        }
+
+        /**
+         * Delete the voice model [id] under [modelsDirs]. Targets come
+         * from a fresh whitelist scan, never from the caller, so nothing
+         * outside VOICE_MODEL_SPECS can be removed. Returns true when no
+         * copy of the model remains afterwards (including when it was
+         * already absent).
+         */
+        internal fun deleteVoiceModel(modelsDirs: List<File>, id: String): Boolean {
+            val entry = scanVoiceModels(modelsDirs).firstOrNull { it.id == id } ?: return true
+            for (target in entry.targets) {
+                try {
+                    target.deleteRecursively()
+                } catch (_: Exception) {
+                    // Best effort per copy; the re-scan below decides.
+                }
+            }
+            return scanVoiceModels(modelsDirs).none { it.id == id }
+        }
     }
 }

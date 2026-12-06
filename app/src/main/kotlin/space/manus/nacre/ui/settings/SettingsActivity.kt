@@ -894,41 +894,170 @@ private fun VoiceInputSection() {
     var enabled by remember {
         mutableStateOf(space.manus.nacre.ai.VoiceInputSettings.isEnabled(context))
     }
+    val downloader = remember { space.manus.nacre.ai.ModelDownloader(context) }
+    val scope = rememberCoroutineScope()
+    // Saved voice models for the delete list (issue #98). null while the
+    // IO scan is running; re-scanned whenever scanKey changes (i.e. after
+    // a deletion).
+    var savedModels by remember {
+        mutableStateOf<List<space.manus.nacre.ai.ModelDownloader.SavedVoiceModel>?>(null)
+    }
+    var scanKey by remember { mutableStateOf(0) }
+    var pendingDelete by remember {
+        mutableStateOf<space.manus.nacre.ai.ModelDownloader.SavedVoiceModel?>(null)
+    }
 
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = NacreSurface),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+    LaunchedEffect(scanKey) {
+        savedModels = withContext(Dispatchers.IO) { downloader.getSavedVoiceModels() }
+    }
+
+    Column {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            colors = CardDefaults.cardColors(containerColor = NacreSurface),
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("音声入力を使う", color = NacreText, fontSize = 14.sp)
-                Text(
-                    "OFFにするとマイクボタンを隠し、音声用モデル（音声認識・整文LLM）を自動ダウンロードしません。" +
-                        "変換用のモデルはそのままです。ダウンロード済みのモデルは消えません",
-                    color = NacreTextDim,
-                    fontSize = 12.sp,
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("音声入力を使う", color = NacreText, fontSize = 14.sp)
+                    Text(
+                        "OFFにするとマイクボタンを隠し、音声用モデル（音声認識・整文LLM）を自動ダウンロードしません。" +
+                            "変換用のモデルはそのままです。ダウンロード済みのモデルは消えません",
+                        color = NacreTextDim,
+                        fontSize = 12.sp,
+                    )
+                }
+                Switch(
+                    checked = enabled,
+                    onCheckedChange = {
+                        enabled = it
+                        space.manus.nacre.ai.VoiceInputSettings.setEnabled(context, it)
+                        // Back ON: provision the voice models now (no-op for
+                        // models already present), not on the next app start.
+                        if (it) space.manus.nacre.ai.ModelDownloader(context).ensureDefaultModelsDownloaded()
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = NacreAccent,
+                        checkedTrackColor = NacreAccent.copy(alpha = 0.3f),
+                    ),
                 )
             }
-            Switch(
-                checked = enabled,
-                onCheckedChange = {
-                    enabled = it
-                    space.manus.nacre.ai.VoiceInputSettings.setEnabled(context, it)
-                    // Back ON: provision the voice models now (no-op for
-                    // models already present), not on the next app start.
-                    if (it) space.manus.nacre.ai.ModelDownloader(context).ensureDefaultModelsDownloaded()
-                },
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = NacreAccent,
-                    checkedTrackColor = NacreAccent.copy(alpha = 0.3f),
-                ),
-            )
         }
+
+        // --- Saved voice models: per-model delete (issue #98) ---
+        // The list is whitelist-based (ModelDownloader.VOICE_MODEL_SPECS):
+        // conversion models (KenLM / zenz) can never appear here.
+        val models = savedModels
+        if (models != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = NacreSurface),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                    if (models.isEmpty()) {
+                        Text(
+                            "ダウンロード済みの音声用モデルはありません",
+                            color = NacreTextDim,
+                            fontSize = 12.sp,
+                        )
+                    } else {
+                        Text("ダウンロード済みの音声用モデル", color = NacreText, fontSize = 14.sp)
+                        Text(
+                            "合計 ${formatVoiceModelSize(models.sumOf { it.sizeBytes })}。" +
+                                "削除すると空き容量が戻ります。再び使うときは再ダウンロードが必要です。" +
+                                "変換用のモデルは含まれません",
+                            color = NacreTextDim,
+                            fontSize = 12.sp,
+                        )
+                        models.forEachIndexed { index, model ->
+                            if (index > 0) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                androidx.compose.material3.HorizontalDivider(
+                                    color = NacreTextDim.copy(alpha = 0.2f),
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                            } else {
+                                Spacer(modifier = Modifier.height(12.dp))
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(model.displayName, color = NacreText, fontSize = 14.sp)
+                                    Text(
+                                        formatVoiceModelSize(model.sizeBytes),
+                                        color = NacreTextDim,
+                                        fontSize = 12.sp,
+                                    )
+                                }
+                                TextButton(onClick = { pendingDelete = model }) {
+                                    Text("削除", color = Color(0xFFFF6B6B))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val target = pendingDelete
+    if (target != null) {
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("モデルを削除しますか？") },
+            text = {
+                Text(
+                    "${target.displayName}（${formatVoiceModelSize(target.sizeBytes)}）を削除します。" +
+                        "音声入力で使うモデルです。変換用のモデルには影響しません。",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDelete = null
+                        scope.launch {
+                            val deleted = withContext(Dispatchers.IO) {
+                                downloader.deleteSavedVoiceModel(target)
+                            }
+                            Toast.makeText(
+                                context,
+                                if (deleted) "モデルを削除しました" else "削除できませんでした",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                            // Refresh the list and the total either way —
+                            // the on-disk state is the source of truth.
+                            scanKey += 1
+                        }
+                    },
+                ) {
+                    Text("削除", color = Color(0xFFFF6B6B))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) {
+                    Text("キャンセル")
+                }
+            },
+        )
+    }
+}
+
+/** Human-readable size for a saved model (MB; one decimal below 100MB). */
+private fun formatVoiceModelSize(bytes: Long): String {
+    val mb = bytes / 1024.0 / 1024.0
+    return if (mb >= 100) {
+        "${mb.roundToInt()}MB"
+    } else {
+        String.format(java.util.Locale.US, "%.1fMB", mb)
     }
 }
 

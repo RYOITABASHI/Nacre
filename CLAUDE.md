@@ -20,6 +20,7 @@
 | 同音異義は Wikipedia 由来の共起表で N-best を並べ替える | Mozc OSS の collocation.txt は40行の見本のみ。述語は表記の読みも照合（良い(よい) が いい の場面で加点されない）。重み 300 は本ベンチのみで選定 | Collocations.kt, assets/dict/collocations.tsv.gz, tools/dict/build_collocations.py |
 | 補完では漢字終端の短い語を、その表記を伸ばす候補より優先 | 単語コストだけでは「ほんと」で「本当に」が「本当」より上になる。漢字境界に限定し、かな断片（ありがと→ありがとう）は抑制しない | NacreDictionary.completions |
 | Nacre Bridge 段階1は Shelly MCP への one-shot 読み取りクライアント | IME の 512MB 上限と外部入力の安全境界を守るため、常駐接続・自動リトライ・任意 tool 呼び出しを持たず、`device_status` / `list_repos` だけを型で固定 | ShellyMcpClient.kt, ShellyMcpConfig.kt, CommandPalette.kt |
+| 音声モデルの個別削除はホワイトリスト方式（#98） | 変換モデル（KenLM/zenz）の誤削除を構造的に防ぐため、削除対象はアプリ管理領域（内部＋アプリ専用外部）内の既知の音声モデル名のみに限定し、パスはスキャンから再導出する。Download 等の公開領域のコピーは対象外 | ModelDownloader.kt (VOICE_MODEL_SPECS), SettingsActivity.kt (VoiceInputSection) |
 
 ## Module Structure
 
