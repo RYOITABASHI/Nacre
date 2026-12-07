@@ -161,6 +161,22 @@ class NacreDictionary internal constructor(
         }
     }
 
+    private var phraseFrequencies: PhraseFrequencies? = null
+
+    private fun loadPhraseFrequencies() {
+        val input = try {
+            assetOpener.open(PhraseFrequencies.ASSET_PATH)
+        } catch (_: IOException) {
+            return // Optional until the corpus table ships.
+        }
+        try {
+            phraseFrequencies = input.use { PhraseFrequencies.load(it) }
+            Log.i("NacreDictionary", "Phrase frequencies loaded: ${phraseFrequencies?.size} rows")
+        } catch (e: IOException) {
+            Log.w("NacreDictionary", "Could not read phrase frequencies", e)
+        }
+    }
+
     private var loaded = false
 
     /** True when [load] restored static content from the on-disk snapshot instead of parsing the bundled assets. */
@@ -255,6 +271,7 @@ class NacreDictionary internal constructor(
         }
 
         loadCollocations()
+        loadPhraseFrequencies()
         loadUserBoost()
         loadUserDictionary()
         loadPhraseMemory()
@@ -740,13 +757,13 @@ class NacreDictionary internal constructor(
     }
 
     /**
-     * Completion candidates for [kana]: dictionary words whose reading
+     * Word completion candidates for [kana]: dictionary words whose reading
      * extends it, priced as one-word lattice paths plus a per-extra-kana
      * penalty, so they compete with the conversions of the typed reading
      * on the same scale (ありが → ありがとう above 有賀). The scan is bounded
      * for one- and two-kana prefixes, whose reading ranges are huge.
      */
-    private fun completions(kana: String): List<ConversionCandidate> {
+    private fun wordCompletions(kana: String): List<ConversionCandidate> {
         if (kana.length < COMPLETION_MIN_KANA) return emptyList()
         var idx = sortedReadings.binarySearch(kana).let { if (it >= 0) it + 1 else -(it + 1) }
         val best = java.util.PriorityQueue<ConversionCandidate>(compareByDescending { it.cost })
@@ -790,6 +807,39 @@ class NacreDictionary internal constructor(
                 candidate
             }
         }.sortedBy { it.cost }
+    }
+
+    private fun completions(kana: String, existingSurfaces: Set<String>): List<ConversionCandidate> {
+        val words = wordCompletions(kana)
+        val table = phraseFrequencies ?: return words
+        if (kana.length < COMPLETION_MIN_KANA) return words
+
+        // Keep the word shortlist and its prices intact. A phrase competes only
+        // as an additional surface in the shared prediction cost pool.
+        val wordSurfaces = words.mapTo(HashSet()) { it.surface }
+        val phrases = ArrayList<ConversionCandidate>(COMPLETION_LIMIT)
+        table.forEachExtension(kana, COMPLETION_MAX_EXTRA_KANA) { row, extra, count ->
+            val bonus = Collocations.bonus(count, PHRASE_COMPLETION_WEIGHT)
+                .coerceAtMost(PHRASE_COMPLETION_MAX_BONUS)
+            val cost = PHRASE_COMPLETION_PATH_COST - bonus +
+                COMPLETION_BASE_PENALTY + extra * PHRASE_COMPLETION_PER_KANA_PENALTY
+            if (phrases.size == COMPLETION_LIMIT && cost >= phrases.last().cost) return@forEachExtension
+
+            val surface = table.surface(row)
+            if (surface in existingSurfaces || surface in wordSurfaces) return@forEachExtension
+            val duplicate = phrases.indexOfFirst { it.surface == surface }
+            if (duplicate >= 0) {
+                if (phrases[duplicate].cost <= cost) return@forEachExtension
+                phrases.removeAt(duplicate)
+            }
+            val insertion = phrases.indexOfFirst { it.cost > cost }
+            phrases.add(
+                if (insertion < 0) phrases.size else insertion,
+                ConversionCandidate(surface = surface, reading = table.reading(row), cost = cost),
+            )
+            if (phrases.size > COMPLETION_LIMIT) phrases.removeAt(phrases.lastIndex)
+        }
+        return words + phrases
     }
 
     /**
@@ -1020,8 +1070,8 @@ class NacreDictionary internal constructor(
         }
         // Conversions of what was typed.
         for (c in rankedConversions(kana).take(PREDICT_CONVERSIONS)) offer(c)
-        // Completions: words whose reading extends what was typed.
-        for (c in completions(kana)) offer(c)
+        // Completions: words and bunsetsu whose readings extend what was typed.
+        for (c in completions(kana, pool.keys)) offer(c)
         // Recent history (exact or prefix): what the user committed lately.
         for (h in historyMatchesFor(kana)) offer(h)
 
@@ -2524,6 +2574,15 @@ class NacreDictionary internal constructor(
          */
         private const val COMPLETION_BASE_PENALTY = -500
         private const val COMPLETION_PER_KANA_PENALTY = 200
+
+        // Bunsetsu rows lack POS IDs. Use a conservative path cost and a
+        // capped frequency bonus: corpus popularity is weaker evidence than
+        // a dictionary word's lattice cost. Charge more for untyped kana in
+        // bunsetsu so short prefixes favor nearer completions.
+        private const val PHRASE_COMPLETION_PATH_COST = 8000
+        private const val PHRASE_COMPLETION_WEIGHT = 200
+        private const val PHRASE_COMPLETION_MAX_BONUS = 2500
+        private const val PHRASE_COMPLETION_PER_KANA_PENALTY = 650
 
         /**
          * Slot used instead of [LOANWORD_PROMOTE_INDEX] when the top
