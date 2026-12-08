@@ -36,10 +36,10 @@ Wikipedia を処理したテーブルの帰属は [THIRD_PARTY_LICENSES.md](../.
 ## 対話データのマージ（ステージ3）
 
 同梱テーブルは、上記の Wikipedia テーブル（出現6回以上に絞った
-1,580,421 行）に対話コーパス `llm-jp/oasst2-33k-ja`（Apache-2.0、
+1,587,471 行）に対話コーパス `llm-jp/oasst2-33k-ja`（Apache-2.0、
 固定リビジョン df6f564）の文節頻度を等倍加算し、合計6回以上を残した
-もの（1,585,505 行）。同梱テーブルは「出来る」を連結条件に加える前の
-ルールで生成した。対話側の抽出は `tools/dict/merge_dialogue_phrases.py`
+もの（1,592,719 行）。Wikipedia 側・対話側とも「出来る」を連結条件に
+加えた現行ルールで生成している（2026-12-08 再生成）。対話側の抽出は `tools/dict/merge_dialogue_phrases.py`
 が Wikipedia 側と同じ抽出器で行う。再現手順は同スクリプトの docstring と
 ステージ3の報告書を参照。対話コーパスの帰属も
 [THIRD_PARTY_LICENSES.md](../../THIRD_PARTY_LICENSES.md) を参照。
