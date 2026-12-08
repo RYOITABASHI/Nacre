@@ -243,3 +243,19 @@ same source to build `ime-core/src/main/assets/dict/phrase_frequencies.tsv.gz`.
 A table built from this source carries the same CC BY-SA 4.0 attribution.
 
 Tokenisation used fugashi (MIT) with unidic-lite (BSD-3-Clause); neither is shipped.
+
+---
+
+## OpenAssistant oasst2 Japanese (bunsetsu frequencies, dialogue supplement)
+
+Source: llm-jp, via the Hugging Face dataset `llm-jp/oasst2-33k-ja`
+(revision df6f564ceaa48d3435a200f9f926aa9ab71768a9), derived from
+OpenAssistant oasst2.
+
+License: Apache License 2.0
+https://www.apache.org/licenses/LICENSE-2.0
+
+Usage in Nacre: bunsetsu frequency counts computed from this dialogue text
+(no text is redistributed), built by `tools/dict/merge_dialogue_phrases.py`,
+are added to the Wikipedia counts in
+`ime-core/src/main/assets/dict/phrase_frequencies.tsv.gz`.
