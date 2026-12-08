@@ -33,7 +33,7 @@ def phrases(tokens):
         prefix = word and pos == "接頭辞"
         attaches = word and has_head and (
             pos in DEPENDENT
-            or (sahen and pos == "動詞" and feature.lemma == "為る")
+            or (sahen and pos == "動詞" and feature.lemma in {"為る", "出来る"})
             or (connective and pos == "動詞" and feature.pos2 == "非自立可能")
         )
 
