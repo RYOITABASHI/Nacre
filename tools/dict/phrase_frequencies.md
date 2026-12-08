@@ -18,12 +18,6 @@ python tools/dict/build_phrase_frequencies.py \
 既存ディレクトリを指定する。省略した場合はシステムの一時領域を使う。
 同じシャード集合、依存バージョン、引数を使えば同じ TSV を再生成できる。
 
-```sh
-printf '明日の予定を確認します。\n集合の時間は了解です。\n' > /tmp/nacre-phrase-sample.txt
-python tools/dict/build_phrase_frequencies.py /tmp/nacre-phrase-sample.tsv.gz \
-  /tmp/nacre-phrase-sample.txt --text --min-count 1
-```
-
 文節境界は UniDic の品詞から推定する。内容語に後続する助詞・助動詞・
 接尾辞をまとめるほか、サ変可能名詞に続く「する」と、接続助詞「て」「で」に
 続く非自立可能動詞を同じ文節に入れる。附属語の付いた文節を数え、
@@ -36,6 +30,40 @@ UTF-8 の gzip TSV で、列は `reading`、`surface`、`count`。
 作成時に読み数、候補行数、展開時と圧縮時のバイト数を表示する。
 Wikipedia を処理したテーブルの帰属は [THIRD_PARTY_LICENSES.md](../../THIRD_PARTY_LICENSES.md) を参照。
 
-`tools/benchmark/phrases_heldout.tsv` は第2段の評価用。入力途中の読み、
-期待する表記、発話例の順で、発話例は評価対象の文脈を示す。
-現行の変換・補完ベンチはこのセットを読み込まない。
+## 補完ベンチ
+
+Kotlin 辞書の予測は、入力より長い読みが一致した文節を、単語補完とは別の
+上限枠で選ぶ。文節コストは固定経路コスト 8,000 に、補完の基本補正 −500 と
+未入力かな 1 文字あたり 650 を加え、出現回数の対数ボーナス
+（重み 200、上限 2,500）を引く。読みと表記は連続テキストに格納し、
+オフセットの整数配列を二分探索する。
+
+以下は同じ Wikipedia スナップショットのシャード 2・4・7 の先頭各 512 記事から
+小さいテーブルを作る手順。ベンチの入力や期待表記は生成に使用しない。
+`/path/to/wiki` はダウンロード先に置き換える。
+
+```sh
+sample_dir=$(mktemp -d)
+python - /path/to/wiki "$sample_dir/wiki.txt" <<'PYCODE'
+from pathlib import Path
+import sys
+from pyarrow.parquet import ParquetFile
+
+with Path(sys.argv[2]).open("w", encoding="utf-8") as out:
+    for shard in (2, 4, 7):
+        path = Path(sys.argv[1]) / f"20231101.ja/train-{shard:05d}-of-00015.parquet"
+        batch = next(ParquetFile(path).iter_batches(batch_size=512, columns=["text"]))
+        for text in batch.column(0).to_pylist():
+            out.write(text + "\n")
+PYCODE
+python tools/dict/build_phrase_frequencies.py "$sample_dir/phrase_frequencies.tsv.gz" \
+  "$sample_dir/wiki.txt" --text --min-count 40
+NACRE_PHRASE_TABLE="$sample_dir/phrase_frequencies.tsv.gz" \
+  ./gradlew :ime-core:testDebugUnitTest --tests '*CompletionBenchmarkTest' --info --rerun-tasks
+```
+
+`NACRE_PHRASE_TABLE` に全量テーブルのパスを指定すると、同じ手順で比較できる。
+省略時はアセットを使う。文節ホールドアウト 36 件の全順位と、
+既存の補完 2 セットの集計・順位差をテーブル無しと有りで出力する。
+メモリ差分は、辞書や予測キャッシュを含めず、テーブル読み込みの前後で
+GC 後の使用ヒープを比較した概算。
