@@ -30,6 +30,16 @@ UTF-8 の gzip TSV で、列は `reading`、`surface`、`count`。
 作成時に読み数、候補行数、展開時と圧縮時のバイト数を表示する。
 Wikipedia を処理したテーブルの帰属は [THIRD_PARTY_LICENSES.md](../../THIRD_PARTY_LICENSES.md) を参照。
 
+## 対話データのマージ（ステージ3）
+
+同梱テーブルは、上記の Wikipedia テーブル（出現6回以上に絞った
+1,580,421 行）に対話コーパス `llm-jp/oasst2-33k-ja`（Apache-2.0、
+固定リビジョン df6f564）の文節頻度を等倍加算し、合計6回以上を残した
+もの（1,585,505 行）。対話側の抽出は `tools/dict/merge_dialogue_phrases.py`
+が Wikipedia 側と同じ抽出器で行う。再現手順は同スクリプトの docstring と
+ステージ3の報告書を参照。対話コーパスの帰属も
+[THIRD_PARTY_LICENSES.md](../../THIRD_PARTY_LICENSES.md) を参照。
+
 ## 補完ベンチ
 
 Kotlin 辞書の予測は、入力より長い読みが一致した文節を、単語補完とは別の
