@@ -19,7 +19,7 @@
 | 数詞は格子に「組み立てた数」ノードを足す（アラビア数字優先） | 辞書は単独の数しか持たず にじゅうご→二重5 に割れていた。Gboard の第一候補はアラビア数字。連濁形（びゃく・ぜん）は さん の後だけ認める（ごぜん=午前 を 5000 にしない） | NumberReading.kt, NacreDictionary.addNumberNodes |
 | 同音異義は Wikipedia 由来の共起表で N-best を並べ替える | Mozc OSS の collocation.txt は40行の見本のみ。述語は表記の読みも照合（良い(よい) が いい の場面で加点されない）。重み 300 は本ベンチのみで選定 | Collocations.kt, assets/dict/collocations.tsv.gz, tools/dict/build_collocations.py |
 | 補完では漢字終端の短い語を、その表記を伸ばす候補より優先 | 単語コストだけでは「ほんと」で「本当に」が「本当」より上になる。漢字境界に限定し、かな断片（ありがと→ありがとう）は抑制しない | NacreDictionary.completions |
-| 文節頻度表は読み順の連続テキストと整数オフセットで保持 | 前方一致を二分探索し、単語の上限枠を維持しつつ文節を同じコスト尺度で補完に合流させる | PhraseFrequencies.kt, NacreDictionary.completions |
+| 文節頻度表は読み順の連続テキストと整数オフセットで保持 | 前方一致を二分探索し、同じ価格付けを Kotlin と Mozc の予測で共有する。Kotlin では単語の上限枠を維持し、Mozc では重複を除いた上位2件を先頭の Mozc 候補の直後、残りを末尾に追加する | PhraseFrequencies.kt, NacreDictionary.phraseCompletions |
 | Nacre Bridge 段階1は Shelly MCP への one-shot 読み取りクライアント | IME の 512MB 上限と外部入力の安全境界を守るため、常駐接続・自動リトライ・任意 tool 呼び出しを持たず、`device_status` / `list_repos` だけを型で固定 | ShellyMcpClient.kt, ShellyMcpConfig.kt, CommandPalette.kt |
 | 音声モデルの個別削除はホワイトリスト方式（#98） | 変換モデル（KenLM/zenz）の誤削除を構造的に防ぐため、削除対象はアプリ管理領域（内部＋アプリ専用外部）内の既知の音声モデル名のみに限定し、パスはスキャンから再導出する。Download 等の公開領域のコピーは対象外 | ModelDownloader.kt (VOICE_MODEL_SPECS), SettingsActivity.kt (VoiceInputSection) |
 

@@ -809,6 +809,21 @@ class NacreDictionary internal constructor(
         }.sortedBy { it.cost }
     }
 
+    private fun completions(
+        kana: String,
+        existingSurfaces: Set<String>,
+        phraseCostFloor: Int? = null,
+    ): List<ConversionCandidate> {
+        val words = wordCompletions(kana)
+        val phrases = phraseCompletions(kana, existingSurfaces + words.map { it.surface })
+        if (phraseCostFloor == null) return words + phrases
+
+        // Apply the floor after selecting the phrase shortlist to preserve its order.
+        return words + phrases.map { phrase ->
+            if (phrase.cost < phraseCostFloor) phrase.copy(cost = phraseCostFloor) else phrase
+        }
+    }
+
     private fun phraseCompletions(kana: String, excludedSurfaces: Set<String>): List<ConversionCandidate> {
         val table = phraseFrequencies ?: return emptyList()
         if (kana.length < COMPLETION_MIN_KANA) return emptyList()
@@ -1012,11 +1027,15 @@ class NacreDictionary internal constructor(
         return result
     }
 
-    private fun predictInternal(kana: String, romaji: String): List<ConversionCandidate> {
+    internal fun predictInternal(
+        kana: String,
+        romaji: String,
+        mozcPredict: ((String) -> List<ConversionCandidate>)? = null,
+    ): List<ConversionCandidate> {
         // #13: native Mozc drives the live candidate bar (off the main thread — predict()
         // is dispatched on Dispatchers.Default). Prefer the raw romaji buffer (ASCII → the
         // romaji table composes kana); fall back to the kana reading via AS_IS.
-        if (useMozcNative()) {
+        if (mozcPredict != null || useMozcNative()) {
             // NacreMozcEngine.convert() stamps reading = the exact string it composed with
             // (the raw romaji buffer when typing QWERTY, since that's what's passed below) —
             // NOT the kana reading. recordSelection() persists candidate.reading verbatim into
@@ -1024,7 +1043,9 @@ class NacreDictionary internal constructor(
             // kana-keyed history lookup for anything typed via romaji (the common case).
             // Normalize back to kana immediately so history storage/lookup stay consistent
             // regardless of which raw buffer Mozc was actually driven with.
-            val mozc = mozcEngine.convert(romaji.ifBlank { kana }).map { it.copy(reading = kana) }
+            val input = romaji.ifBlank { kana }
+            val mozc = (mozcPredict?.invoke(input) ?: mozcEngine.convert(input))
+                .map { it.copy(reading = kana) }
             if (mozc.isNotEmpty()) {
                 // Mozc has its own (session-local) history via learn()/SUBMIT_CANDIDATE, but
                 // that never surfaces Nacre's own longer-lived recentHistory. Prepend Nacre's
@@ -1044,6 +1065,7 @@ class NacreDictionary internal constructor(
                 // Mozc's relative order exactly (sortedByDescending is
                 // stable, and equal boosts compare equal).
                 val rankedMozc = mozc.sortedByDescending { learningBoostFor(kana, it.surface) }
+                val firstMozc = rankedMozc.firstOrNull { it.surface !in seen }
                 for (c in rankedMozc) if (seen.add(c.surface)) merged.add(c)
                 // English loanword candidates are Nacre-side data Mozc knows
                 // nothing about; merge them here too so the live candidate
@@ -1053,6 +1075,20 @@ class NacreDictionary internal constructor(
                     if (seen.add(c.surface)) merged.add(c)
                 }
                 promoteLoanwordCandidate(merged, kana)
+
+                val phrases = phraseCompletions(kana, seen)
+                if (phrases.isNotEmpty()) {
+                    // Mozc ranks by position. This anchor keeps phrases below its leader
+                    // even for exact readings, while preserving the order after promotion.
+                    // If history supplied every Mozc surface, keep the history block first.
+                    val anchor = if (firstMozc != null) {
+                        merged.indexOf(firstMozc)
+                    } else {
+                        merged.indexOfLast { candidate -> historyMatches.any { it.surface == candidate.surface } }
+                    }
+                    merged.addAll(anchor + 1, phrases.take(MOZC_PROMOTED_PHRASE_LIMIT))
+                    merged.addAll(phrases.drop(MOZC_PROMOTED_PHRASE_LIMIT))
+                }
                 return merged
             }
         }
@@ -1067,15 +1103,11 @@ class NacreDictionary internal constructor(
         // Conversions of what was typed.
         val conversions = rankedConversions(kana).take(PREDICT_CONVERSIONS)
         for (c in conversions) offer(c)
-        for (c in wordCompletions(kana)) offer(c)
-        // Only protect complete dictionary readings. For partial input the
-        // lattice can always produce a path, including unknown-word fallback.
+        // Completions: words and bunsetsu whose readings extend what was typed.
+        // An exact dictionary reading gets a phrase cost floor. The stable sort
+        // keeps the earlier conversion ahead of phrases tied at that cost.
         val phraseCostFloor = if (kana in dict) conversions.firstOrNull()?.cost else null
-        for (c in phraseCompletions(kana, pool.keys)) {
-            // The stable cost sort puts the earlier conversion first on a tie
-            // and preserves the shortlist order among phrases at the floor.
-            offer(if (phraseCostFloor != null && c.cost < phraseCostFloor) c.copy(cost = phraseCostFloor) else c)
-        }
+        for (c in completions(kana, pool.keys, phraseCostFloor)) offer(c)
         // Recent history (exact or prefix): what the user committed lately.
         for (h in historyMatchesFor(kana)) offer(h)
 
@@ -2578,6 +2610,8 @@ class NacreDictionary internal constructor(
          */
         private const val COMPLETION_BASE_PENALTY = -500
         private const val COMPLETION_PER_KANA_PENALTY = 200
+
+        private const val MOZC_PROMOTED_PHRASE_LIMIT = 2
 
         // Bunsetsu rows lack POS IDs. Use a conservative path cost and a
         // capped frequency bonus: corpus popularity is weaker evidence than
